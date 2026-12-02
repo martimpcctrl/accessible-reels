@@ -2,6 +2,8 @@
     // Primeira versão do suporte ao Kwai. Implementa o básico (play/pausa, autor,
     // descrição, volume, avançar/voltar) com seletores genéricos; curtir, seguir,
     // comentar e buscar ainda serão ajustados com teste no app real.
+    // As respostas seguem os campos que ui/app_frame.py lê em _result:
+    // paused, author, description, link, volume (fração 0-1), muted e position.
     if (globalThis.__accessibleReelsInstalled) return;
     globalThis.__accessibleReelsInstalled = true;
     const transport = globalThis.__accessibleTransport;
@@ -36,43 +38,58 @@
         return '';
     }
 
-    async function execute(action, argument) {
-        const video = activeVideo();
+    // Autor, descrição e link do vídeo em destaque, nos campos que o app lê
+    // (os mesmos devolvidos pelo YouTube e pelo TikTok).
+    function details(video) {
+        const author = textNear(video, ['a[href*="/@"]', '[class*="author" i]', '[class*="user" i] a', '[class*="nick" i]', '[class*="name" i]']);
+        const description = textNear(video, ['[class*="desc" i]', '[class*="caption" i]', '[class*="content" i]', '[class*="title" i]']);
+        return {
+            author: author || 'Autor não encontrado',
+            description: description || 'Descrição não encontrada',
+            link: location.href
+        };
+    }
 
-        if (action === 'toggle') {
+    async function execute(action, argument) {
+        let video = activeVideo();
+
+        if (action === 'play' || action === 'toggle') {
+            if (action === 'play') {
+                // Um link recém-aberto ainda pode estar montando o player.
+                const deadline = Date.now() + 8000;
+                while (!video && Date.now() < deadline) {
+                    await sleep(150);
+                    video = activeVideo();
+                }
+            }
             if (!video) throw new Error('Vídeo não encontrado.');
-            if (video.paused) { await video.play().catch(() => {}); return { state: 'playing' }; }
-            video.pause(); return { state: 'paused' };
+            if (video.paused) await video.play().catch(() => {});
+            else if (action === 'toggle') video.pause();
+            return { paused: video.paused };
         }
-        if (action === 'play') {
-            if (video) await video.play().catch(() => {});
-            return {};
-        }
-        if (action === 'author') {
+        if (action === 'author' || action === 'description') {
             if (!video) throw new Error('Vídeo não encontrado.');
-            const a = textNear(video, ['a[href*="/@"]', '[class*="author" i]', '[class*="user" i] a', '[class*="nick" i]', '[class*="name" i]']);
-            if (!a) throw new Error('Autor não encontrado nesta versão do Kwai. Use F6 para ver a página.');
-            return { text: a };
+            return details(video);
         }
-        if (action === 'description') {
-            if (!video) throw new Error('Vídeo não encontrado.');
-            const d = textNear(video, ['[class*="desc" i]', '[class*="caption" i]', '[class*="content" i]', '[class*="title" i]']);
-            if (!d) throw new Error('Descrição não encontrada nesta versão do Kwai. Use F6 para ver a página.');
-            return { text: d };
+        if (action === 'refresh_info') {
+            return video ? details(video) : {};
         }
         if (action === 'next' || action === 'previous') {
             // Ajuste provisório: rola uma tela. Será afinado com teste no app.
             const dir = action === 'next' ? 1 : -1;
             window.scrollBy(0, dir * (window.innerHeight || 600));
             await sleep(400);
-            return {};
+            video = activeVideo();
+            return video ? details(video) : {};
         }
         if (action === 'volume_up' || action === 'volume_down') {
             if (!video) throw new Error('Vídeo não encontrado.');
-            const step = action === 'volume_up' ? 0.1 : -0.1;
-            video.volume = Math.max(0, Math.min(1, +(video.volume + step).toFixed(2)));
-            if (video.volume > 0) video.muted = false;
-            return { volume: Math.round(video.volume * 100) };
+            const base = video.muted ? 0 : video.volume;
+            const step = action === 'volume_up' ? 5 : -5;
+            video.volume = Math.max(0, Math.min(100, Math.round(base * 100) + step)) / 100;
+            video.muted = video.volume === 0;
+            // O app espera o volume como fração (0 a 1) e converte para porcentagem.
+            return { volume: video.volume, muted: video.muted };
         }
         if (action === 'toggle_mute') {
             if (!video) throw new Error('Vídeo não encontrado.');
@@ -81,13 +98,15 @@
         }
         if (action === 'seek') {
             if (!video) throw new Error('Vídeo não encontrado.');
-            const secs = Number(argument) || 0;
-            const dur = video.duration || 0;
-            video.currentTime = Math.max(0, Math.min(dur || video.currentTime, video.currentTime + secs));
-            return { position: Math.round(video.currentTime) };
+            const secs = Number(argument);
+            if (!Number.isFinite(secs)) throw new Error('Intervalo inválido.');
+            if (!Number.isFinite(video.duration) || video.duration <= 0) {
+                throw new Error('Este vídeo ainda não permite avançar ou voltar no tempo.');
+            }
+            video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + secs));
+            return { position: video.currentTime };
         }
-        if (action === 'copy_link') { return { url: location.href }; }
-        if (action === 'refresh_info') { return {}; }
+        if (action === 'copy_link') { return { link: location.href }; }
 
         throw new Error('Esta ação ainda não está disponível no Kwai (primeira versão do suporte).');
     }
