@@ -1538,7 +1538,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         self._restore_fields()
         self._refresh_session_controls()
         self.panel.Layout()
-        self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.' if not self.current()
+        self.status(f'{name} selecionado. Use Ctrl+1 para TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.' if not self.current()
                     else f'{name} aberto. Use os controles ou F6 para entrar na página.')
 
     def open_network(self, event=None, *, url=None, after_load=None):
@@ -1659,7 +1659,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
 
     def home(self, event=None):
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
         else:
             if getattr(self, '_live_chat_open', False):
                 self._close_live_chat(notify=False)
@@ -1696,7 +1696,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
         if self.current():
             self.current().Reload()
         else:
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
 
     def new_window(self, event):
         url = event.GetURL()
@@ -1829,7 +1829,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             client.execute('read_live_chat', None, lambda result: self._on_live_chat_read(result))
             return
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
             return
         name = self._active_name
         client = self.clients[name]
@@ -2318,7 +2318,7 @@ class MainFrame(DownloadControlsMixin, EmbeddedFocusMixin, wx.Frame):
             self.status('O termo de pesquisa é muito longo. Use até 300 caracteres.')
             return
         if not self.current():
-            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram ou Ctrl+3 para YouTube.')
+            self.status('Use Ctrl+1 para abrir TikTok, Ctrl+2 para Instagram, Ctrl+3 para YouTube ou Ctrl+4 para Kwai.')
             return
         name = self._active_name
         if self.clients[name].pending:

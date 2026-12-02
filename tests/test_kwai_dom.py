@@ -121,6 +121,96 @@ def test_seek_explains_when_the_duration_is_unknown(page):
     assert 'ainda não permite' in result['error']
 
 
+TRANSPORT = '''() => {
+  window.__accessibleTransport = {runtime: {onMessage: {addListener: handler => window.kwaiListener = handler}}};
+  window.command = (action, argument) => new Promise(resolve =>
+    window.kwaiListener({action, argument}, {}, resolve));
+}'''
+KWAI_SCRIPT = (Path(__file__).resolve().parents[1] / "ui/web_scripts/kwai.js").read_text(encoding="utf-8")
+
+# Layout real da página de vídeo do Kwai: carrossel vertical (Swiper) em que
+# as setas trocam o slide e a URL passa a ser a do novo vídeo.
+SWIPER_PAGE = '''
+  <style>.swiper-slide { height: 650px } video { display:block; width:400px; height:600px }</style>
+  <div class="swiper-slide swiper-slide-active" data-path="/@ana/video/1">
+    <div class="author-info"><div class="author-name"><div class="name-detail"> ana </div></div>
+      <div class="author-desc"><span>Receita de bolo de cen…<span class="more">Mais</span></span></div></div>
+    <video></video>
+  </div>
+  <div class="swiper-slide" data-path="/@bia/video/2">
+    <div class="author-info"><div class="author-name"><div class="name-detail">bia</div></div>
+      <div class="author-desc"><span>...</span></div></div>
+    <video></video>
+  </div>
+  <script>
+    let index = 0;
+    const slides = [...document.querySelectorAll('.swiper-slide')];
+    document.addEventListener('keydown', event => {
+      const next = index + (event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0);
+      if (next < 0 || next >= slides.length || next === index) return;
+      index = next;
+      window.scrollTo(0, slides[index].offsetTop);
+      setTimeout(() => history.replaceState(null, '', slides[index].dataset.path), 100);
+    });
+  </script>
+'''
+
+
+def open_kwai(browser, path, body):
+    page = browser.new_page(viewport={"width": 900, "height": 700})
+    page.route("https://www.kwai.com/**", lambda route: route.fulfill(
+        content_type="text/html; charset=utf-8", body=body))
+    page.goto("https://www.kwai.com" + path)
+    page.evaluate(TRANSPORT)
+    return page
+
+
+def test_video_page_reads_the_active_slide_and_follows_the_arrows(browser):
+    page = open_kwai(browser, "/@ana/video/1", SWIPER_PAGE)
+    try:
+        page.add_script_tag(content=KWAI_SCRIPT)
+        first = command(page, 'refresh_info')
+        assert (first['author'], first['description'], first['link']) == (
+            'ana', 'Receita de bolo de cen…', 'https://www.kwai.com/@ana/video/1')
+        moved = command(page, 'next')
+        assert (moved['author'], moved['description'], moved['link']) == (
+            'bia', 'Vídeo sem descrição.', 'https://www.kwai.com/@bia/video/2')
+        back = command(page, 'previous')
+        assert back['link'] == 'https://www.kwai.com/@ana/video/1'
+    finally:
+        page.close()
+
+
+def test_video_page_prefers_the_full_caption_kept_by_the_page(browser):
+    page = open_kwai(browser, "/@ana/video/1", SWIPER_PAGE)
+    try:
+        page.evaluate("""() => {
+          document.querySelector('.author-desc').__vue__ = {$props: {descript: 'Receita de bolo de cenoura  fofinho'}};
+        }""")
+        page.add_script_tag(content=KWAI_SCRIPT)
+        assert command(page, 'description')['description'] == 'Receita de bolo de cenoura fofinho'
+    finally:
+        page.close()
+
+
+def test_feed_moves_to_the_video_page_of_its_first_video(browser):
+    page = open_kwai(browser, "/", '''
+      <div class="foryou-content">
+        <div class="video-card" id="ad-banner"><span class="name">Anúncio</span></div>
+        <div class="video-card" id="5219259130624002176"><span class="name">Ana K</span>
+          <span class="content-convert">Gato</span><video></video></div>
+      </div>
+    ''')
+    try:
+        page.evaluate("""() => {
+          document.getElementById('5219259130624002176').__vue__ = {$props: {item: {kwai_id: 'ana.k'}}};
+        }""")
+        page.add_script_tag(content=KWAI_SCRIPT)
+        page.wait_for_url("https://www.kwai.com/@ana.k/video/5219259130624002176")
+    finally:
+        page.close()
+
+
 def test_unsupported_action_fails_with_a_clear_message(page):
     result = command(page, 'toggle_like')
     assert result['ok'] is False

@@ -38,16 +38,127 @@
         return '';
     }
 
+    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+
+    // O Kwai tem dois layouts (conferidos no site em dezembro de 2026):
+    // - feed (/): cada vídeo é um .video-card cujo id é o id do vídeo; a rolagem
+    //   fica em .foryou-content e só um card por vez tem <video>.  O Kwai só
+    //   troca esse vídeo quando a rolagem para, e muitas vezes deixa tocando um
+    //   card que já saiu da tela, então avançar e voltar não acompanham;
+    // - página de vídeo (/@autor/video/<id>): carrossel vertical (Swiper) de
+    //   .swiper-slide; setas do teclado trocam um vídeo por vez, a URL acompanha
+    //   e mais vídeos são carregados sozinhos.  Por isso o feed só escolhe o
+    //   primeiro vídeo e o app segue no carrossel (ver leaveFeed).
+    const feedCard = (video) => video && video.closest('.video-card');
+    const slideOf = (video) => video && video.closest('.swiper-slide');
+
+    // Os componentes Vue do Kwai guardam a legenda inteira; o texto na tela
+    // pode vir cortado com "…".  Fica só como complemento do DOM.
+    function vueProp(element, name) {
+        let component = element && element.__vue__;
+        for (let i = 0; i < 4 && component; i++) {
+            const value = component.$props && component.$props[name];
+            if (value !== undefined && value !== null) return value;
+            component = component.$parent;
+        }
+        return undefined;
+    }
+
+    function textWithoutToggle(element) {
+        if (!element) return '';
+        const copy = element.cloneNode(true);
+        copy.querySelectorAll('.more').forEach((toggle) => toggle.remove());
+        return clean(copy.textContent);
+    }
+
+    function videoLink(card) {
+        if (!card || !/^\d+$/.test(card.id || '')) return location.href;
+        // O Kwai abre o vídeo pelo id; o @ só precisa existir.
+        const item = vueProp(card, 'item') || {};
+        const handle = /^[\w.-]+$/.test(item.kwai_id || '') ? item.kwai_id : 'kwai';
+        return `https://www.kwai.com/@${handle}/video/${card.id}`;
+    }
+
     // Autor, descrição e link do vídeo em destaque, nos campos que o app lê
     // (os mesmos devolvidos pelo YouTube e pelo TikTok).
     function details(video) {
-        const author = textNear(video, ['a[href*="/@"]', '[class*="author" i]', '[class*="user" i] a', '[class*="nick" i]', '[class*="name" i]']);
-        const description = textNear(video, ['[class*="desc" i]', '[class*="caption" i]', '[class*="content" i]', '[class*="title" i]']);
+        let author = '', description = '', link = location.href;
+        const card = feedCard(video);
+        const slide = slideOf(video);
+        if (card) {
+            author = clean(card.querySelector('.name')?.textContent);
+            description = clean(card.querySelector('.content-convert')?.textContent);
+            link = videoLink(card);
+        } else if (slide) {
+            author = clean(slide.querySelector('.name-detail')?.textContent);
+            const descriptionBox = slide.querySelector('.author-desc');
+            const full = vueProp(descriptionBox, 'descript');
+            description = typeof full === 'string' ? clean(full) : textWithoutToggle(descriptionBox);
+        }
+        if (!author) author = textNear(video, ['a[href*="/@"]', '[class*="author" i]', '[class*="nick" i]', '[class*="name" i]']);
+        if (!card && !slide && !description) {
+            description = textNear(video, ['[class*="desc" i]', '[class*="caption" i]', '[class*="title" i]']);
+        }
+        // Muitos autores publicam só "..." como legenda.
+        if (/^[.…\s]*$/.test(description)) description = '';
         return {
-            author: author || 'Autor não encontrado',
-            description: description || 'Descrição não encontrada',
-            link: location.href
+            author: clean(author) || 'Autor não encontrado',
+            description: clean(description) || 'Vídeo sem descrição.',
+            link
         };
+    }
+
+    async function waitForNewVideo(previous, previousPath) {
+        const deadline = Date.now() + 3000;
+        const changed = (video) => video && video !== previous &&
+            (previousPath === undefined || location.pathname !== previousPath);
+        let video = activeVideo();
+        while (!changed(video) && Date.now() < deadline) {
+            await sleep(150);
+            video = activeVideo();
+        }
+        return video;
+    }
+
+    async function move(video, direction) {
+        const slide = slideOf(video);
+        if (slide) {
+            // A URL passa a ser a do novo vídeo pouco depois da troca de slide;
+            // esperar por ela mantém o link devolvido em sincronia.
+            const path = location.pathname;
+            const key = direction > 0 ? 'ArrowDown' : 'ArrowUp';
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+                key, code: key, keyCode: direction > 0 ? 40 : 38, bubbles: true
+            }));
+            return waitForNewVideo(video, path);
+        }
+        const cards = [...document.querySelectorAll('.video-card')];
+        if (cards.length) {
+            const current = cards.indexOf(feedCard(video));
+            const target = cards[current + direction];
+            if (!target) {
+                throw new Error(direction > 0
+                    ? 'Não há mais vídeos carregados. Tente de novo em instantes.'
+                    : 'Este é o primeiro vídeo.');
+            }
+            target.scrollIntoView({ block: 'start' });
+            return waitForNewVideo(video);
+        }
+        window.scrollBy(0, direction * (window.innerHeight || 600));
+        return waitForNewVideo(video);
+    }
+
+    async function leaveFeed() {
+        if (location.pathname !== '/') return;
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+            const card = [...document.querySelectorAll('.video-card')].find((item) => /^\d+$/.test(item.id));
+            if (card) {
+                location.replace(videoLink(card));
+                return;
+            }
+            await sleep(250);
+        }
     }
 
     async function execute(action, argument) {
@@ -75,11 +186,7 @@
             return video ? details(video) : {};
         }
         if (action === 'next' || action === 'previous') {
-            // Ajuste provisório: rola uma tela. Será afinado com teste no app.
-            const dir = action === 'next' ? 1 : -1;
-            window.scrollBy(0, dir * (window.innerHeight || 600));
-            await sleep(400);
-            video = activeVideo();
+            video = await move(video, action === 'next' ? 1 : -1);
             return video ? details(video) : {};
         }
         if (action === 'volume_up' || action === 'volume_down') {
@@ -106,7 +213,7 @@
             video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + secs));
             return { position: video.currentTime };
         }
-        if (action === 'copy_link') { return { link: location.href }; }
+        if (action === 'copy_link') { return { link: video ? details(video).link : location.href }; }
 
         throw new Error('Esta ação ainda não está disponível no Kwai (primeira versão do suporte).');
     }
@@ -117,4 +224,5 @@
             .catch((error) => sendResponse({ ok: false, error: error.message }));
         return true;
     });
+    leaveFeed();
 })();
